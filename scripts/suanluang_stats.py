@@ -18,6 +18,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.checkers import SUANLUANG_TENNIS_COURTS, SUANLUANG_VENUE_ID
+from src.formatter import format_thai_date
 from src.main import load_dotenv_file
 from src.models import VENUE_SUANLUANG, VENUE_URLS, now_bangkok
 from src.notifier import send_line_push
@@ -116,6 +117,48 @@ def format_window_summary(config: dict) -> str:
     return f"โหมด {mode} | เปิดจองทุก{dow_label} เวลา {hour_label} (rolling={rolling} วัน)"
 
 
+def format_evening_brief_message(
+    summaries_desc: list[dict],
+    today: date,
+    now_hhmm: str,
+) -> str:
+    """Build a single pre-release LINE brief for upcoming 18:00-20:00 availability."""
+    lines = [
+        f"⏰ เตรียมตัวจอง {VENUE_SUANLUANG} เวลา 20:00 น.!",
+        f"สรุปคอร์ทที่ยังว่างช่วง 18:00–20:00 น. (อัปเดต {now_hhmm} น.)",
+        "",
+    ]
+    upcoming = sorted(
+        [d for d in summaries_desc if 1 <= (date.fromisoformat(d["date"]) - today).days <= 8],
+        key=lambda item: item["date"],
+    )
+    for d in upcoming:
+        label = format_thai_date(d["date"], today)
+        eve_slots = d.get("eve_avail", [])
+        if not eve_slots:
+            lines.append(f"• {label}: เต็มแล้ว")
+            continue
+        by_court: dict[str, set[str]] = {}
+        for item in eve_slots:
+            court, time_str = item.split("@", 1)
+            by_court.setdefault(court, set()).add(time_str)
+        both = sorted([c for c, ts in by_court.items() if {"18:00", "19:00"} <= ts])
+        only_18 = sorted([c for c, ts in by_court.items() if ts == {"18:00"}])
+        only_19 = sorted([c for c, ts in by_court.items() if ts == {"19:00"}])
+        parts: list[str] = []
+        if both:
+            parts.append(f"18-20น.: {', '.join(both)}")
+        if only_18:
+            parts.append(f"18น.: {', '.join(only_18)}")
+        if only_19:
+            parts.append(f"19น.: {', '.join(only_19)}")
+        lines.append(f"• {label}: {' | '.join(parts)}")
+
+    lines.append("")
+    lines.append(f"🔗 เปิดรอหน้าจอง: {VENUE_URLS[VENUE_SUANLUANG]}")
+    return "\n".join(lines)
+
+
 def fetch_horizon_stats(today: date, horizon_days: int = 15) -> tuple[list[dict], dict]:
     """Fetch Tennis availability scanning from furthest date backwards to today."""
     # Scan from furthest date backwards to today as requested.
@@ -176,6 +219,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--horizon-days", type=int, default=15)
     parser.add_argument("--report", action="store_true", help="Print live horizon report.")
     parser.add_argument("--no-notify", action="store_true", help="Do not send LINE alert.")
+    parser.add_argument(
+        "--evening-brief",
+        action="store_true",
+        help="Send one pre-20:00 LINE summary of upcoming 18:00-20:00 availability.",
+    )
     args = parser.parse_args(argv)
 
     now_bkk = now_bangkok()
@@ -228,7 +276,7 @@ def main(argv: list[str] | None = None) -> int:
             for event in release_events:
                 fh.write(json.dumps(event, ensure_ascii=False) + "\n")
 
-        if not args.no_notify:
+        if not args.no_notify and not args.evening_brief:
             token = os.getenv("LINE_CHANNEL_ACCESS_TOKEN", "").strip()
             user_id = os.getenv("LINE_USER_ID", "").strip()
             if token and user_id:
@@ -255,6 +303,18 @@ def main(argv: list[str] | None = None) -> int:
         json.dumps(new_state, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
+
+    if args.evening_brief:
+        brief_msg = format_evening_brief_message(
+            summaries_desc, today, now_bkk.strftime("%H:%M")
+        )
+        print(brief_msg)
+        if not args.no_notify:
+            token = os.getenv("LINE_CHANNEL_ACCESS_TOKEN", "").strip()
+            user_id = os.getenv("LINE_USER_ID", "").strip()
+            if token and user_id:
+                send_line_push(token, user_id, brief_msg)
+                print("[INFO] Sent Sunday 19:45 pre-booking LINE brief.")
 
     if args.report or True:
         print(f"[INFO] {VENUE_SUANLUANG} Horizon Scan ({stamp} +07:00)")

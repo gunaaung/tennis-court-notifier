@@ -11,6 +11,7 @@ from src.beat_notify import parse_slots_from_args
 from scripts.suanluang_stats import (
     detect_release_events,
     extract_window_config,
+    format_evening_brief_message,
     summarize_tennis_day,
 )
 from src.checkers import (
@@ -318,6 +319,21 @@ class StateAndFormattingTests(unittest.TestCase):
         self.assertEqual(len(events), 1)
         self.assertEqual(events[0]["date"], "2026-12-01")
         self.assertEqual(events[0]["days_ahead"], 2)
+
+        brief = format_evening_brief_message(
+            [
+                {
+                    "date": "2026-12-01",
+                    "eve_avail": ["Court 5@18:00", "Court 5@19:00", "Court 6@18:00"],
+                },
+                {"date": "2026-11-30", "eve_avail": []},
+            ],
+            today=datetime(2026, 11, 29, 19, 45, tzinfo=BANGKOK_TZ).date(),
+            now_hhmm="19:45",
+        )
+        self.assertIn("เตรียมตัวจอง ศูนย์กีฬาสวนหลวง ร.9 เวลา 20:00 น.", brief)
+        self.assertIn("18-20น.: Court 5", brief)
+        self.assertIn("18น.: Court 6", brief)
 
 
 if __name__ == "__main__":
