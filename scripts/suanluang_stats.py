@@ -236,7 +236,21 @@ def main(argv: list[str] | None = None) -> int:
     csv_path = logs_dir / "suanluang_stats.csv"
     releases_path = logs_dir / "suanluang_releases.jsonl"
 
-    summaries_desc, window_config = fetch_horizon_stats(today, args.horizon_days)
+    try:
+        summaries_desc, window_config = fetch_horizon_stats(today, args.horizon_days)
+    except httpx.HTTPStatusError as exc:
+        print(
+            f"[WARN] {VENUE_SUANLUANG} ({stamp} +07:00): HTTP {exc.response.status_code} "
+            f"from CourtThai; skipping this check.",
+            file=sys.stderr,
+        )
+        return 0
+    except Exception as exc:
+        print(
+            f"[WARN] {VENUE_SUANLUANG} ({stamp} +07:00): {type(exc).__name__}: {exc}",
+            file=sys.stderr,
+        )
+        return 0
     booked_dates = [d["date"] for d in summaries_desc if d["booked"] > 0]
     furthest_booked = max(booked_dates) if booked_dates else None
 

@@ -71,6 +71,11 @@ def main(argv: list[str] | None = None) -> int:
         "true",
         "yes",
     }
+    enable_suanluang = os.getenv("ENABLE_SUANLUANG", "false").lower() in {
+        "1",
+        "true",
+        "yes",
+    }
     beat_exclude_kid = os.getenv("BEAT_EXCLUDE_KID_COURTS", "true").lower() in {
         "1",
         "true",
@@ -94,6 +99,7 @@ def main(argv: list[str] | None = None) -> int:
         headless=not args.headed,
         enable_beat=enable_beat,
         beat_exclude_kid=beat_exclude_kid,
+        enable_suanluang=enable_suanluang,
         oncourt_email=oncourt_email,
         oncourt_password=oncourt_password,
     )

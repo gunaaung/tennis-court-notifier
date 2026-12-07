@@ -438,6 +438,7 @@ def fetch_all_available_slots(
     headless: bool = True,
     enable_beat: bool = False,
     beat_exclude_kid: bool = True,
+    enable_suanluang: bool = False,
     oncourt_email: str = "",
     oncourt_password: str = "",
 ) -> tuple[dict[str, list[CourtSlot]], dict[str, str], dict[str, str]]:
@@ -504,9 +505,14 @@ def fetch_all_available_slots(
         finally:
             browser.close()
 
-    try:
-        slots_by_venue[VENUE_SUANLUANG] = check_suan_luang_r9(target_dates, target_hours)
-    except Exception as exc:
-        errors_by_venue[VENUE_SUANLUANG] = f"{type(exc).__name__}: {exc}"
+    if enable_suanluang:
+        try:
+            slots_by_venue[VENUE_SUANLUANG] = check_suan_luang_r9(target_dates, target_hours)
+        except Exception as exc:
+            errors_by_venue[VENUE_SUANLUANG] = f"{type(exc).__name__}: {exc}"
+    else:
+        skipped_venues[VENUE_SUANLUANG] = (
+            "Disabled in 5-min loop (checked once daily at 08:00 ICT to avoid 403 rate limits)"
+        )
 
     return slots_by_venue, errors_by_venue, skipped_venues
