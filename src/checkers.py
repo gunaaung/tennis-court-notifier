@@ -24,6 +24,7 @@ OZZY_HEADER_DATE_PATTERN = re.compile(r"(\d{1,2})\s+([A-Za-z]{3})")
 OZZY_TIME_ROW_PATTERN = re.compile(r"(\d{1,2})\.00\s*-\s*(\d{1,2})\.00")
 
 SIMOORGH_VENUE_ID = "01KYP7M56137N4FH9340K04CM6"
+CHALLENGE_VENUE_ID = "01KW9ZNMSZ87HY1H5YGZR42BG6"
 BEAT_SPORT_TENNIS_ID = "3"
 SUANLUANG_VENUE_ID = "cmqugelqy000259fg1cmuyu2m"
 SUANLUANG_TENNIS_COURTS = {
@@ -122,8 +123,9 @@ def parse_beat_times_payload(
     return sorted(slots)
 
 
-def parse_simoorgh_availability_payload(
+def parse_oncourt_availability_payload(
     payload: list[dict],
+    venue_name: str,
     target_dates: set[str],
     target_hours: set[int],
 ) -> list[CourtSlot]:
@@ -147,13 +149,27 @@ def parse_simoorgh_availability_payload(
                 continue
             slots.append(
                 CourtSlot(
-                    venue=VENUE_SIMOORGH,
+                    venue=venue_name,
                     date_str=date_str,
                     hour=start_hour,
                     court=court_name,
                 )
             )
     return sorted(slots)
+
+
+def parse_simoorgh_availability_payload(
+    payload: list[dict],
+    target_dates: set[str],
+    target_hours: set[int],
+) -> list[CourtSlot]:
+    """Parse GetOnCourt /availability JSON for Simoorgh Tennis Academy (Bangna)."""
+    return parse_oncourt_availability_payload(
+        payload=payload,
+        venue_name=VENUE_SIMOORGH,
+        target_dates=target_dates,
+        target_hours=target_hours,
+    )
 
 
 def parse_suanluang_availability_payload(
@@ -358,14 +374,15 @@ def check_beat_discovery(
     return sorted(slots)
 
 
-def check_simoorgh_oncourt(
+def check_oncourt_venues(
     page: Page,
+    venues: list[tuple[str, str]],
     target_dates: list[date],
     target_hours: set[int],
     email: str,
     password: str,
-) -> list[CourtSlot]:
-    """Sign into OnCourt with email/password and fetch Simoorgh availability."""
+) -> tuple[dict[str, list[CourtSlot]], dict[str, str]]:
+    """Sign into OnCourt once and fetch availability for all requested OnCourt venues."""
     login_url = (
         "https://getoncourt.app/en/login"
         "?redirectTo=%2Fen%2Fcourts%2Fsimoorgh-tennis-academy-bangna%2Fbook"
@@ -387,25 +404,56 @@ def check_simoorgh_oncourt(
 
     from_date = min(target_dates).isoformat()
     to_date = max(target_dates).isoformat()
-    payload = page.evaluate(
-        """async ({ venueId, fromDate, toDate }) => {
-            const res = await fetch(
-                `https://api.getoncourt.app/app/v1/venues/${venueId}/availability?from=${fromDate}&to=${toDate}`,
-                { credentials: "include", headers: { "Accept": "application/json" } }
-            );
-            if (!res.ok) {
-                throw new Error(`HTTP ${res.status}`);
-            }
-            return await res.json();
-        }""",
-        {"venueId": SIMOORGH_VENUE_ID, "fromDate": from_date, "toDate": to_date},
-    )
+    target_date_strs = {d.isoformat() for d in target_dates}
 
-    return parse_simoorgh_availability_payload(
-        payload=payload,
-        target_dates={d.isoformat() for d in target_dates},
+    slots_by_venue: dict[str, list[CourtSlot]] = {}
+    errors_by_venue: dict[str, str] = {}
+    for venue_name, venue_id in venues:
+        try:
+            payload = page.evaluate(
+                """async ({ venueId, fromDate, toDate }) => {
+                    const res = await fetch(
+                        `https://api.getoncourt.app/app/v1/venues/${venueId}/availability?from=${fromDate}&to=${toDate}`,
+                        { credentials: "include", headers: { "Accept": "application/json" } }
+                    );
+                    if (!res.ok) {
+                        throw new Error(`HTTP ${res.status}`);
+                    }
+                    return await res.json();
+                }""",
+                {"venueId": venue_id, "fromDate": from_date, "toDate": to_date},
+            )
+            slots_by_venue[venue_name] = parse_oncourt_availability_payload(
+                payload=payload,
+                venue_name=venue_name,
+                target_dates=target_date_strs,
+                target_hours=target_hours,
+            )
+        except Exception as exc:
+            errors_by_venue[venue_name] = f"{type(exc).__name__}: {exc}"
+
+    return slots_by_venue, errors_by_venue
+
+
+def check_simoorgh_oncourt(
+    page: Page,
+    target_dates: list[date],
+    target_hours: set[int],
+    email: str,
+    password: str,
+) -> list[CourtSlot]:
+    """Backwards-compatible single-venue wrapper for Simoorgh on OnCourt."""
+    slots_map, errors_map = check_oncourt_venues(
+        page=page,
+        venues=[(VENUE_SIMOORGH, SIMOORGH_VENUE_ID)],
+        target_dates=target_dates,
         target_hours=target_hours,
+        email=email,
+        password=password,
     )
+    if VENUE_SIMOORGH in errors_map:
+        raise RuntimeError(errors_map[VENUE_SIMOORGH])
+    return slots_map.get(VENUE_SIMOORGH, [])
 
 
 def check_suan_luang_r9(
@@ -455,7 +503,6 @@ def fetch_all_available_slots(
 
     checkers = [
         (VENUE_COZY, lambda page: check_cozy_tennis(page, target_dates, target_hours)),
-        (VENUE_OZZY, lambda page: check_ozzy_court(page, target_dates, target_hours)),
     ]
 
     if enable_beat:
@@ -472,19 +519,15 @@ def fetch_all_available_slots(
             "Disabled by default (Cloudflare anti-bot challenge blocks automated headless access)"
         )
 
-    if oncourt_email and oncourt_password:
-        checkers.append(
-            (
-                VENUE_SIMOORGH,
-                lambda page: check_simoorgh_oncourt(
-                    page, target_dates, target_hours, oncourt_email, oncourt_password
-                ),
+    oncourt_venues = [
+        (VENUE_OZZY, CHALLENGE_VENUE_ID),
+        (VENUE_SIMOORGH, SIMOORGH_VENUE_ID),
+    ]
+    if not (oncourt_email and oncourt_password):
+        for venue_name, _ in oncourt_venues:
+            skipped_venues[venue_name] = (
+                "ONCOURT_EMAIL and ONCOURT_PASSWORD are not configured"
             )
-        )
-    else:
-        skipped_venues[VENUE_SIMOORGH] = (
-            "ONCOURT_EMAIL and ONCOURT_PASSWORD are not configured"
-        )
 
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=headless)
@@ -500,6 +543,25 @@ def fetch_all_available_slots(
                     slots_by_venue[venue_name] = checker_fn(page)
                 except (PlaywrightTimeoutError, Exception) as exc:
                     errors_by_venue[venue_name] = f"{type(exc).__name__}: {exc}"
+                finally:
+                    page.close()
+
+            if oncourt_email and oncourt_password:
+                page = context.new_page()
+                try:
+                    oc_slots, oc_errors = check_oncourt_venues(
+                        page=page,
+                        venues=oncourt_venues,
+                        target_dates=target_dates,
+                        target_hours=target_hours,
+                        email=oncourt_email,
+                        password=oncourt_password,
+                    )
+                    slots_by_venue.update(oc_slots)
+                    errors_by_venue.update(oc_errors)
+                except (PlaywrightTimeoutError, Exception) as exc:
+                    for venue_name, _ in oncourt_venues:
+                        errors_by_venue[venue_name] = f"{type(exc).__name__}: {exc}"
                 finally:
                     page.close()
         finally:

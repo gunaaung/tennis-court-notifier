@@ -16,7 +16,7 @@ VENUE_SUANLUANG = "ศูนย์กีฬาสวนหลวง ร.9"
 
 VENUE_URLS = {
     VENUE_COZY: "https://book.cozytennis.com/schedule",
-    VENUE_OZZY: "https://court.ozzy.asia/court-demo",
+    VENUE_OZZY: "https://getoncourt.app/en/courts/the-challenge-tennis-club/book",
     VENUE_BEAT: "https://beatdiscovery.okrabook.com/venues/v2/venue/BEAT%20Discovery",
     VENUE_SIMOORGH: "https://getoncourt.app/en/courts/simoorgh-tennis-academy-bangna/book",
     VENUE_SUANLUANG: "https://www.courtthai.com/v/suanluang9/booking?sport=TENNIS",
